@@ -1,4 +1,15 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+/*
+	Class :		DroneParent
+	Desc:
+		Parents the BP_Drone blueprint, the main entrypoint for behavioural planning in the engine.
+		Implements logic for the drone mobility and level behaviour
+		Also implements operational modes for:
+			1. Patrol Mode: Synthetic Data Gen by moving in a grid and sampling data, once complete, reset map and repeat.
+			2. RL Train Mode: Spawns a drone in the middle of PCG & establish WS comms with DRL control server & establish control loop.
+
+	Author:		Gautham J Suveny
+	Email:		gauthamjs56@gmail.com
+*/
 
 #pragma once
 
@@ -11,13 +22,20 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
+#include "EngineUtils.h"
+
+#include "PCGComponent.h"
+#include "PCGGraph.h"
+
+#include "RLBridgeManager.h"
 #include "UWildfireManager.h"
 
 #include "DroneParent.generated.h"
 
+class AStaticMeshActor;
+
 UCLASS()
-class PCGFOREST2_API ADroneParent : public APawn
-{
+class PCGFOREST2_API ADroneParent : public APawn {
 	GENERATED_BODY()
 
 public:
@@ -88,8 +106,54 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Patrol")
 	bool patrol_active = false;
 
-	// Sets default values for this pawn's properties
-	ADroneParent();
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PCG")
+	bool randomize_pcg_seed = true;
+
+
+	// DRL properties:
+
+	// ---- PCG Local Frame ----
+	// All outputs treat PCG volume centre as (0,0)
+	// and volume extents as the coordinate bounds
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PCG|Frame")
+	FVector2D pcg_local_position;          // metres from volume centre
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PCG|Frame")
+	FVector2D pcg_normalized_position;     // [-1, 1] from volume centre
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PCG|Frame")
+	FVector2D pcg_unorm_position;          // [0, 1] top-left origin
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PCG|Frame")
+	FVector2D pcg_volume_size;             // full XY size of volume in UU
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PCG|Frame")
+	FVector2D pcg_volume_centre;           // world XY of volume centre
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PCG|Frame")
+	FVector2D pcg_velocity_local;          // velocity in PCG frame (UU/s)
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PCG|Frame")
+	FVector2D pcg_velocity_normalized;     // velocity normalized by volume size
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "PCG|Frame")
+	FVector2D WorldToPCGLocal(FVector2D world_xy) const;							// Convert any world XY position to PCG local frame
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "PCG|Frame")				// Convert any world XY position to PCG normalized [-1,1]
+	FVector2D WorldToPCGNormalized(FVector2D world_xy) const;
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "PCG|Frame")				// Convert any world XY position to PCG unorm [0,1]
+	FVector2D WorldToPCGUnorm(FVector2D world_xy) const;
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "PCG|Frame")				// Convert PCG normalized [-1,1] back to world XY
+	FVector2D PCGNormalizedToWorld(FVector2D pcg_normalized) const;
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "PCG|Frame")
+	FVector2D PCGUnormToWorld(FVector2D pcg_unorm) const;							// Convert PCG unorm [0,1] back to world XY
+
+	UFUNCTION(BlueprintCallable, Category = "PCG|Frame")
+	FString GetRLObservationJSON() const;											// Build the full RL observation dict as JSON string
 
 	UFUNCTION(BlueprintCallable, Category = "DataCapture")
 	void SaveCurrentFrame();
@@ -100,8 +164,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Patrol")
 	void StopPatrol();
 
-	void SpawnFireStencilMarker(FVector location);
-	void ClearFireStencilMarkers();
+	ADroneParent();																	// Self explanatory constructor, duh
+
+	void SpawnFireStencilMarker(FVector location);									// Spawn marker meshes for fire as stenciling fails on particle systems
+	void ClearFireStencilMarkers();													// Clean up markers
+	void RandomizePCGSeed();														// Randomize seed for PCG system
+
+	void Step();																	// Steps per timestep, should be called from env_handler's tick or when step is called there via WS
+	void Reset();																	// Resets drone to start pos, should be called from env_handler's Reset impl.
+
 
 protected:
 	// Called when the game starts or when spawned
@@ -123,20 +194,30 @@ private:
 	int32 current_waypoint_index = 0;
 	bool patrol_complete = false;
 
-	void GenerateGridWaypoints();
-	void TickPatrol(float DeltaTime);
+	// Cached volume bounds — updated in UpdateVolumeAwareness
+	FVector2D pcg_vol_min;
+	FVector2D pcg_vol_max;
+	FVector2D pcg_vol_extent;
+	bool pcg_frame_valid = false;
+
+	void UpdatePCGFrame();
+
+	void GenerateGridWaypoints();											// Uniform samples waypoints for patroling mode
+	void TickPatrol(float DeltaTime);										// Child func of tick for patroling mode
 
 
-	void UpdateVolumeAwareness();
-	void AutoAssignPCGVolume();
-	void SetTreeMeshStencilIDs();
+	void UpdateVolumeAwareness();											// Coordinate transform from world -> PCG Volume.
+	void AutoAssignPCGVolume();												// Assign PCG actor to class level var
+
+	UFUNCTION()
+	void OnPCGGenerationComplete(UPCGComponent* comp);
 
 public:	
-	// Called every frame
-	virtual void Tick(float DeltaTime) override;
+	virtual void Tick(float DeltaTime) override;							// Called every frame
+	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;					// Called to bind functionality to input
 
-	// Called to bind functionality to input
-	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+	void SetTreeMeshStencilIDs();											// Assign stencil IDs to segment tree meshes
+	void SetPCGVolume(AActor* pcg_actor);
 
 
 	void MoveAhead();

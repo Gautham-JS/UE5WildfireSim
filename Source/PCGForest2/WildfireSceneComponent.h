@@ -28,7 +28,7 @@ public:
 
     // How many fire sources to seed
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fire")
-    int32 num_fire_seeds = 4;
+    int32 num_fire_seeds = 10;
 
     // Radius around each seed to spawn additional emitters (tree-to-tree spread sim)
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fire")

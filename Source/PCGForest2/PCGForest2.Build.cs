@@ -8,7 +8,18 @@ public class PCGForest2 : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "Niagara", "InputCore" });
+		PublicDependencyModuleNames.AddRange(new string[] { 
+			"Core", 
+			"CoreUObject", 
+			"Engine", 
+			"Niagara", 
+			"InputCore", 
+			"PCG", 
+			"WebSockets", 
+			"HTTP",
+			"Json",
+			"JsonUtilities" 
+		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "NiagaraCore", "StaticMeshDescription" });
 
